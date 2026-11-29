@@ -31,13 +31,13 @@ export function liveAwareStaleTime(criteria: unknown, segments: SegmentRows): nu
 export const segmentsListQuery = () =>
   queryOptions({
     queryKey: ["segments"] as const,
-    queryFn: () => client.segments.list(),
+    queryFn: ({ signal }) => client.segments.list(undefined, { signal }),
   });
 
 export const segmentDetailQuery = (segmentId: string) =>
   queryOptions({
     queryKey: ["segment", segmentId] as const,
-    queryFn: () => client.segments.getById({ segmentId }),
+    queryFn: ({ signal }) => client.segments.getById({ segmentId }, { signal }),
   });
 
 export const segmentCountsQuery = (criteria: Criteria, segments: SegmentRows) =>
@@ -47,7 +47,7 @@ export const segmentCountsQuery = (criteria: Criteria, segments: SegmentRows) =>
       JSON.stringify(criteria),
       segmentRefsVersion(criteria, segments),
     ] as const,
-    queryFn: () => client.segments.count({ criteria }),
+    queryFn: ({ signal }) => client.segments.count({ criteria }, { signal }),
     staleTime: liveAwareStaleTime(criteria, segments),
   });
 
@@ -70,9 +70,9 @@ export function segmentPerimetersVersion(
 export const segmentPerimetersQuery = (segmentIds: string[], version = "") =>
   queryOptions({
     queryKey: ["segment-perimeters", [...segmentIds].sort(), version] as const,
-    queryFn: (): Promise<GeoJSON.FeatureCollection> =>
+    queryFn: ({ signal }): Promise<GeoJSON.FeatureCollection> =>
       segmentIds.length > 0
-        ? client.segments.perimeters({ segmentIds })
+        ? client.segments.perimeters({ segmentIds }, { signal })
         : Promise.resolve({ type: "FeatureCollection", features: [] }),
     staleTime: 5 * 60_000,
   });
@@ -91,7 +91,7 @@ export const segmentPointsQuery = (criteria: Criteria, segments: SegmentRows) =>
       JSON.stringify(criteria),
       segmentRefsVersion(criteria, segments),
     ] as const,
-    queryFn: () => fetchSegmentPoints({ criteria }),
+    queryFn: ({ signal }) => fetchSegmentPoints({ criteria, signal }),
     staleTime: liveAwareStaleTime(criteria, segments),
     gcTime: 0,
   });
@@ -103,7 +103,7 @@ export const segmentSampleQuery = (criteria: Criteria, segments: SegmentRows) =>
       JSON.stringify(criteria),
       segmentRefsVersion(criteria, segments),
     ] as const,
-    queryFn: () => client.segments.sample({ criteria }),
+    queryFn: ({ signal }) => client.segments.sample({ criteria }, { signal }),
     staleTime: liveAwareStaleTime(criteria, segments),
   });
 
@@ -114,7 +114,7 @@ export const segmentCascadeQuery = (criteria: Criteria, segments: SegmentRows) =
       JSON.stringify(criteria),
       segmentRefsVersion(criteria, segments),
     ] as const,
-    queryFn: () => client.segments.countCascade({ criteria }),
+    queryFn: ({ signal }) => client.segments.countCascade({ criteria }, { signal }),
     staleTime: liveAwareStaleTime(criteria, segments),
   });
 
@@ -131,6 +131,7 @@ export const segmentCascadeQuery = (criteria: Criteria, segments: SegmentRows) =
 export async function fetchSegmentPoints(input: {
   criteria: unknown;
   keyFilter?: { keyGroup: string; keys: string[] } | null;
+  signal?: AbortSignal;
 }): Promise<SegmentPoints> {
   const orgSlug = getCurrentOrgSlug();
   const res = await fetch(`/api/web/${orgSlug}/segment-points`, {
@@ -140,6 +141,7 @@ export async function fetchSegmentPoints(input: {
       criteria: input.criteria,
       keyFilter: input.keyFilter,
     }),
+    signal: input.signal,
   });
   if (!res.ok) throw new Error(`segment-points failed: ${res.status} ${await res.text()}`);
   const buf = await res.arrayBuffer();
@@ -168,10 +170,13 @@ export const cutterBuildingsQuery = (
       keyFilter ? JSON.stringify(keyFilter) : null,
       segmentRefsVersion(segmentCriteria, segments),
     ] as const,
-    queryFn: () =>
-      client.segments.listBuildings({
-        criteria: segmentCriteria,
-        keyFilter,
-      }),
+    queryFn: ({ signal }) =>
+      client.segments.listBuildings(
+        {
+          criteria: segmentCriteria,
+          keyFilter,
+        },
+        { signal },
+      ),
     staleTime: liveAwareStaleTime(segmentCriteria, segments),
   });
