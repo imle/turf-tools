@@ -40,7 +40,7 @@ export const campaignPointsQuery = (
       keyFilter ? JSON.stringify(keyFilter) : null,
       segmentRefsVersion(segmentCriteria, segments),
     ] as const,
-    queryFn: () => fetchSegmentPoints({ criteria: segmentCriteria, keyFilter }),
+    queryFn: ({ signal }) => fetchSegmentPoints({ criteria: segmentCriteria, keyFilter, signal }),
     staleTime: liveAwareStaleTime(segmentCriteria, segments),
     // Releases the multi-MB Float32Array buffer the moment the query
     // goes inactive — accumulating multiple in cache triggers V8 GC
@@ -62,11 +62,14 @@ export const campaignKeyCountsQuery = (
       keys,
       segmentRefsVersion(segmentCriteria, segments),
     ] as const,
-    queryFn: () =>
-      client.segments.countByKey({
-        criteria: segmentCriteria,
-        keyGroup,
-        keyFilter: { keyGroup, keys },
-      }),
+    queryFn: ({ signal }) =>
+      client.segments.countByKey(
+        {
+          criteria: segmentCriteria,
+          keyGroup,
+          keyFilter: { keyGroup, keys },
+        },
+        { signal },
+      ),
     staleTime: liveAwareStaleTime(segmentCriteria, segments),
   });
