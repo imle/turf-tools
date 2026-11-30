@@ -31,7 +31,7 @@ Members are found by name inside each zip, so the zips' own filenames don't matt
 
 ### Generic CSV (`generic_csv`)
 
-A CSV or parquet whose column names are already the Person fields (`external_id`, `first_name`, `address_line_1`, `city`, `state`, `zip5`, …). Case doesn't matter. Required Person columns must be present; optional ones (`middle_name`, `zip4`, `county_fips`, …) may be omitted. There is no voter history. An example file is served from `GET /importers/generic_csv/sources/file/example` (and linked from the import form).
+A CSV or parquet whose column names are already the Person fields (`external_id`, `first_name`, `address_line_1`, `city`, `state`, `zip5`, …). Case doesn't matter. Required Person columns must be present; optional ones (`middle_name`, `zip4`, `county_fips`, …) may be omitted. Any other columns become custom fields: the import form inspects the file and asks for a name and type per column (same controls as Append). There is no voter history. An example file is served from `GET /importers/generic_csv/sources/file/example` (and linked from the import form).
 
 ### Georgia Voter File (`ga_voter_file`)
 

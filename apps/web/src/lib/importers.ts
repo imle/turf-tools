@@ -24,6 +24,9 @@ export type ImporterSpec = {
   label: string;
   sources: ImporterSource[];
   filters: ImporterFilter[];
+  // Normalized Person column names; when set, unmatched source columns are
+  // offered as custom fields on upload.
+  personColumns?: string[];
 };
 
 export function findImporter(importers: ReadonlyArray<ImporterSpec>, name: string) {

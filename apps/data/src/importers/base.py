@@ -187,6 +187,10 @@ class ImporterSpec(_CamelModel):
     label: str
     sources: list[SourceSpec]
     filters: list[FilterSpec]
+    # Normalized Person column names this importer maps 1:1 from the source.
+    # When non-empty, the import form offers unmatched source columns as custom
+    # fields (label + type), the same shape as Append.
+    person_columns: list[str] = Field(default_factory=list)
 
 
 class InvalidImportFilterError(ValueError):
@@ -292,11 +296,13 @@ class Importer(Protocol):
 
 
 def importer_spec(importer: type[Importer]) -> ImporterSpec:
+    person_columns = list(getattr(importer, "PERSON_COLUMNS", ()) or ())
     return ImporterSpec(
         name=importer.name,
         label=importer.LABEL,
         sources=list(importer.SOURCES),
         filters=list(importer.FILTERS),
+        person_columns=person_columns,
     )
 
 
