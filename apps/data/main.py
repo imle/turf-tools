@@ -76,7 +76,9 @@ from src.tables import (
 from src.timing import timed
 from src.zones import (
     MAX_PERIMETER_KEYS,
+    boundary_feature_collection,
     boundary_key_counts,
+    ensure_boundary_table,
     flatten_zone_keys,
     zone_perimeter_geojson,
     zone_target_counts_sql,
@@ -298,8 +300,9 @@ async def key_group_geojson(key_group: str, org_slug: str):
     """Serve all polygons for a key group as a GeoJSON FeatureCollection.
 
     Reads ``{key_group}`` from the org's active dataset version (built by the
-    import). Polygons are pre-simplified at load time, so the response is
-    sized for map rendering rather than raw fidelity.
+    import for manifest Codes; custom Codes are built on first request).
+    Polygons are pre-simplified at load time, so the response is sized for
+    map rendering rather than raw fidelity.
 
     Cached aggressively — boundary tables only change when the active version
     does. When that happens, append a bumped `?v=` query param at the call
@@ -307,33 +310,18 @@ async def key_group_geojson(key_group: str, org_slug: str):
     """
 
     def build(conn: duckdb.DuckDBPyConnection) -> str:
-        schema = resolve_version(conn, settings, org_slug).schema
-        # Validate the table exists before querying — keeps the error message
-        # friendlier than a generic SQL failure.
-        fqn = table_fqn(schema, key_group)
+        version, catalog = query_context(conn, org_slug)
         try:
-            conn.execute(f"SELECT 1 FROM {fqn} LIMIT 0")
-        except Exception as e:
+            fqn = ensure_boundary_table(conn, schema=version.schema, key_group=key_group, catalog=catalog)
+        except LookupError as e:
             raise HTTPException(
                 status_code=404,
                 detail=f"No boundary table for org_slug={org_slug}, "
                 f"key_group={key_group} in its active dataset version.",
             ) from e
-
-        # Build the FeatureCollection in DuckDB to avoid pulling raw geometry
-        # into Python and re-serializing.
-        rows = conn.execute(f"""
-            SELECT json_object(
-                'type', 'FeatureCollection',
-                'features', json_group_array(json_object(
-                    'type', 'Feature',
-                    'properties', json_object('key', key, 'name', name),
-                    'geometry', ST_AsGeoJSON(geom)::JSON
-                ))
-            )
-            FROM {fqn}
-        """).fetchone()
-        return rows[0] if rows else '{"type":"FeatureCollection","features":[]}'
+        # Built in DuckDB to avoid pulling raw geometry into Python. Uses a
+        # snapshot-lag fallback when the table was just created on a writer.
+        return boundary_feature_collection(conn, fqn)
 
     # Long synchronous DuckDB query — run off the event loop, on its own
     # cursor, so other requests keep being served while it builds.
@@ -751,23 +739,35 @@ async def person_detail(req: _PersonDetailRequest):
 
     def work(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         version = resolve_version(conn, settings, req.org_slug)
-        # Return every column (we don't have the manifest here to whitelist), minus a
-        # few internal geocoding/matching fields the detail pane never shows. A name
-        # filter rather than EXCLUDE, so a field an older version lacks is skipped.
-        sql = resolve(
-            "SELECT COLUMNS(c -> c NOT IN ("
-            "'voting_history', 'building_id', 'building_zip5', 'door_id', 'building_i', 'door_i', "
-            "'blockface_id', 'match_score', 'position_source', 'latitude', 'longitude'"
-            ")), to_json(voting_history) AS voting_history "
-            "FROM {persons_geocoded} WHERE external_id = ? LIMIT 1",
-            version.schema,
-        )
+        persons = resolve("{persons_geocoded}", version.schema)
+        cols = {row[0] for row in conn.execute(f"DESCRIBE {persons}").fetchall()}
+        # Internal geocoding/matching fields the detail pane never shows.
+        hide = [
+            c
+            for c in (
+                "voting_history",
+                "building_id",
+                "building_zip5",
+                "door_id",
+                "building_i",
+                "door_i",
+                "blockface_id",
+                "match_score",
+                "position_source",
+                "latitude",
+                "longitude",
+            )
+            if c in cols
+        ]
+        exclude = f" EXCLUDE ({', '.join(hide)})" if hide else ""
+        history_select = ", to_json(voting_history) AS voting_history" if "voting_history" in cols else ""
+        sql = f"SELECT *{exclude}{history_select} FROM {persons} WHERE external_id = ? LIMIT 1"
         result = conn.execute(sql, [req.external_id])
         row = result.fetchone()
         if row is None:
             return {"person": None}
         person = dict(zip([d[0] for d in result.description], row, strict=True))
-        person["votingHistory"] = json.loads(person.pop("voting_history") or "[]")
+        person["votingHistory"] = json.loads(person.pop("voting_history", None) or "[]")
         values_table = custom_fields_table_for(conn, version.dataset_slug)
         person["customFields"] = (
             person_custom_fields(conn, values_table, req.external_id) if values_table is not None else []
@@ -899,8 +899,8 @@ async def zone_perimeters(req: _ZonePerimetersRequest):
     """
 
     def work(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-        schema = resolve_version(conn, settings, req.org_slug).schema
-        attach_operational_postgres(conn, settings)
+        version, catalog = query_context(conn, req.org_slug)
+        schema = version.schema
         zone_rows = conn.execute(
             f"""
             SELECT z.zone_id::VARCHAR, z.name, CAST(z.keys AS VARCHAR),
@@ -922,7 +922,10 @@ async def zone_perimeters(req: _ZonePerimetersRequest):
                 keys = json.loads(keys_json)
                 if not keys:
                     continue
-                fqn = table_fqn(schema, key_group)
+                try:
+                    fqn = ensure_boundary_table(conn, schema=schema, key_group=key_group, catalog=catalog)
+                except LookupError:
+                    continue
                 geojson = zone_perimeter_geojson(conn, fqn, tuple(sorted(keys)))
                 if geojson is None:
                     continue

@@ -85,11 +85,10 @@ class FieldDef(_CamelModel):
     # `enum` / `text-multi` value catalog. None → no fixed catalog (freetext
     # code entry, or values not yet derived).
     values: list[EnumValue] | None = None
-    # Marks this field as a zone boundary key for the named key group. The zone
-    # editor offers a key group only when a dataset has a field carrying it. `zip5` always carries one; others are
-    # present only if the source provides the column. Exactly one field carries a
-    # given key group, so `key_group_label` (the group's display name in the zone
-    # editor, e.g. "Election districts") rides alongside it. Compiler ignores both.
+    # Preferred zone key-group id when this Code field is zoned under a stable
+    # name (`ga_zips`, `nyc_eds`). Every `text-multi` field is zoneable; when
+    # this is unset the field's `identifier` is the key group. `key_group_label`
+    # is the unit-type label in the zone editor (e.g. "Election districts").
     key_group: str | None = None
     key_group_label: str | None = None
 
@@ -104,6 +103,20 @@ class FieldDef(_CamelModel):
         ident = self.key or self.column
         assert ident is not None  # guaranteed by _require_identifier
         return ident
+
+
+def manifest_code_key_groups(manifest: Manifest) -> list[tuple[str, str]]:
+    """Every Code (`text-multi`) field as a zone key group: `(key_group, column)`.
+
+    Explicit `key_group` wins; otherwise the field identifier. Used by import
+    (boundary build) and `retained_tables` so the two can't drift.
+    """
+    out: list[tuple[str, str]] = []
+    for fd in (fd for section in manifest.fields for fd in section):
+        if fd.filter_kind != "text-multi" or fd.column is None:
+            continue
+        out.append((fd.key_group or fd.identifier, fd.column))
+    return out
 
 
 class Manifest(_CamelModel):

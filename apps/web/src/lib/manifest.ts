@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { type FilterDef, SYSTEM_BOTTOM_SECTIONS, SYSTEM_TOP_SECTION } from "~/lib/filters";
 import { manifestQuery } from "~/lib/queries/manifest";
+import { keyGroupsFrom } from "~/lib/key-groups";
 import { customFieldsQuery } from "~/lib/queries/custom-fields";
 
 export type ManifestFilterKind =
@@ -96,8 +97,9 @@ export type FilterCatalog = {
   // sections, then canvass + segment.
   sections: ReadonlyArray<ReadonlyArray<FilterDef>>;
   definitionFor: (key: string) => FilterDef | undefined;
-  // Boundary key groups this dataset supports (zone editor), derived from the
-  // fields carrying a `key_group`.
+  // Boundary key groups this dataset supports (zone editor): every Code field
+  // (manifest `text-multi` + custom `text_multi`), preferring an explicit
+  // `keyGroup` when the importer set one.
   keyGroups: KeyGroupOption[];
 };
 
@@ -151,15 +153,11 @@ export function buildFilterCatalog(
   for (const section of sections) for (const def of section) byKey.set(def.key, def);
   for (const def of archivedDefs) byKey.set(def.key, def);
 
-  const keyGroups: KeyGroupOption[] = [];
-  for (const section of manifest?.fields ?? []) {
-    for (const fd of section) {
-      if (fd.keyGroup)
-        keyGroups.push({ value: fd.keyGroup, label: fd.keyGroupLabel ?? fd.keyGroup });
-    }
-  }
-
-  return { sections, definitionFor: (key) => byKey.get(key), keyGroups };
+  return {
+    sections,
+    definitionFor: (key) => byKey.get(key),
+    keyGroups: keyGroupsFrom(manifest, customFields),
+  };
 }
 
 // Fetches the org's active-dataset manifest and derives the editor catalog.

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.importers.history import VOTING_HISTORY_TYPE
 from src.importers.sql import where_sql
 from src.models import Person
 
@@ -18,7 +19,9 @@ def generic_transformation_query(raw_table: str, filter: ImportFilter | None = N
     """SQL projecting `persons_raw` onto the Person schema.
 
     Required columns pass through; optional ones that the file omitted stay
-    NULL. ZIP keeps digits only (5 / 4); state is uppercased."""
+    NULL. ZIP keeps digits only (5 / 4); state is uppercased. Every row gets
+    an empty `voting_history` — this importer has no history source, but
+    downstream reads (person detail, publish) expect the column."""
     projections: list[str] = []
     for name in Person.model_fields:
         col = f"raw.{name}"
@@ -37,6 +40,7 @@ def generic_transformation_query(raw_table: str, filter: ImportFilter | None = N
             projections.append(f"CASE WHEN {col} IS NULL THEN NULL ELSE {expr} END AS {name}")
         else:
             projections.append(f"{expr} AS {name}")
+    projections.append(f"CAST([] AS {VOTING_HISTORY_TYPE}) AS voting_history")
     joined = ",\n    ".join(projections)
     return f"""
 SELECT

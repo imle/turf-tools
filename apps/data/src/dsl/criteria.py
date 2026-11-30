@@ -443,9 +443,15 @@ def build_field_catalog(
             )
         elif fd.filter_kind == "address":
             fields[key] = AddressFieldDef(kind="address", key="address")
-        if fd.key_group:
-            key_groups[fd.key_group] = key
+        # Every Code field is a zone unit; explicit `key_group` keeps stable
+        # names like `ga_zips` / `nyc_eds`.
+        if fd.filter_kind == "text-multi":
+            key_groups[fd.key_group or key] = key
     merged: dict[str, FieldDef | CustomFieldDef] = dict(fields)
     for field_id, field_type in (custom_fields or {}).items():
         merged[field_id] = CustomFieldDef(kind=field_type, key=field_id)  # type: ignore[arg-type]
+        # Custom Code fields use the wide-column name as the key group so the
+        # boundary table id is a safe SQL identifier (UUIDs aren't).
+        if field_type == "text_multi":
+            key_groups[wide_column(field_id)] = field_id
     return FieldCatalog(fields=merged, key_groups=key_groups, custom_table=custom_table)

@@ -24,7 +24,7 @@ from src.dags import aggregate, assembly, boundaries, geocode, matching, osm, qu
 from src.derived import compute_derived_metadata
 from src.duckdb import OPERATIONAL_PG_ALIAS, attach_operational_postgres, get_connection
 from src.import_progress import ImportProgress, JobLog, ProgressNodeHook
-from src.importers.base import ImportFilter  # noqa: TC001 — pydantic resolves the payload annotation at runtime
+from src.importers.base import ImportFilter, manifest_code_key_groups  # noqa: TC001 — pydantic payload
 from src.importers.carry import carried_tables
 from src.importers.registry import get_importer
 from src.job_runner import IN_PROGRESS, INTERRUPTED_REASON, UNSTARTED, JobContext, job
@@ -150,13 +150,11 @@ def _run(payload: ImportDatasetVersionPayload, job_id: str) -> dict[str, Any]:
         importer = get_importer(importer_name)()
         manifest = importer.manifest()
 
-        # One boundary table per key group the manifest declares (precinct →
-        # nyc_eds, zip5 → nyc_zips); the field's `column` is the key expression.
+        # One boundary table per Code field (explicit key_group or the column
+        # itself); the field's column is the key expression.
         key_group_sources = [
-            {"key_group": fd.key_group, "key_expression": fd.column}
-            for section in manifest.fields
-            for fd in section
-            if fd.key_group is not None and fd.column is not None
+            {"key_group": key_group, "key_expression": column}
+            for key_group, column in manifest_code_key_groups(manifest)
         ]
 
         # Config inputs the DAG receives (provided, not computed nodes).

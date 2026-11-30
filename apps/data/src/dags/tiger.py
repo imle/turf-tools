@@ -168,16 +168,20 @@ def geo_extent(
     before anything is geocoded.
 
     A row with a `county_fips` (5-digit, e.g. `36061`) uses that county.
-    Rows without one fall back to their (state, ZIP): the counties
-    that ZIP overlaps within that state. A ZIP straddling a county line
-    brings in every county it touches, since the ZIP alone can't say which
-    side a voter lives on, and scoping to the row's state keeps a mistyped
-    ZIP from another state from pulling in that state's reference data.
-    ZIPs with no ZCTA (PO-box and single-building ZIPs) add no county;
-    addresses there have no TIGER street to match anyway.
+    Rows without one — or tables that omit the column entirely, like
+    `persons_geocoded` after assembly — fall back to their (state, ZIP):
+    the counties that ZIP overlaps within that state. A ZIP straddling a
+    county line brings in every county it touches, since the ZIP alone
+    can't say which side a voter lives on, and scoping to the row's state
+    keeps a mistyped ZIP from another state from pulling in that state's
+    reference data. ZIPs with no ZCTA (PO-box and single-building ZIPs)
+    add no county; addresses there have no TIGER street to match anyway.
     """
     persons = persons_validated.fqn
     crosswalk = zcta_counties.fqn
+    cols = {row[0] for row in conn.execute(f"DESCRIBE {persons}").fetchall()}
+    # Assembly drops county_fips; ZIP/state fallback covers that path.
+    county_col = "county_fips" if "county_fips" in cols else "CAST(NULL AS VARCHAR) AS county_fips"
     states = ", ".join(f"('{abbr}', '{fips}')" for abbr, fips in STATE_FIPS.items())
     conn.execute(f"""
         CREATE OR REPLACE TEMP TABLE _extent_addresses AS
@@ -185,7 +189,7 @@ def geo_extent(
             SELECT DISTINCT state_fips || county_fips AS county_fips FROM {crosswalk}
         )
         SELECT a.zip5, s.state_fips, k.county_fips, count(*) AS persons
-        FROM (SELECT zip5, upper(trim(state)) AS state, county_fips FROM {persons}) a
+        FROM (SELECT zip5, upper(trim(state)) AS state, {county_col} FROM {persons}) a
         LEFT JOIN (VALUES {states}) s(state, state_fips) USING (state)
         LEFT JOIN known_counties k USING (county_fips)
         GROUP BY ALL

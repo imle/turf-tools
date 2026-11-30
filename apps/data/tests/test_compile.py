@@ -1300,6 +1300,30 @@ def test_boundary_key_expr_for_known_groups() -> None:
     assert boundary_key_expr_for(CATALOG, "nyc_eds") == "precinct"
 
 
+def test_code_fields_without_explicit_key_group_are_zoneable() -> None:
+    assert CATALOG.key_groups["assembly_district"] == "assembly_district"
+    assert CATALOG.key_groups["senate_district"] == "senate_district"
+    assert boundary_key_expr_for(CATALOG, "assembly_district") == "assembly_district"
+    # Category (enum) fields are not key groups.
+    assert "enrollment" not in CATALOG.key_groups
+
+
+def test_custom_code_key_group_uses_wide_column() -> None:
+    assert CUSTOM_CATALOG.key_groups["f_fcode"] == "f-code"
+    assert "f_fenum" not in CUSTOM_CATALOG.key_groups  # Category
+    expr = boundary_key_expr_for(CUSTOM_CATALOG, "f_fcode")
+    assert expr == f"(SELECT f_fcode FROM {WIDE} c WHERE c.person_h = md5_number_lower(external_id))"
+    params: list = []
+    where = criteria_to_where(
+        CUSTOM_CATALOG,
+        Criteria(),
+        KeyFilter(key_group="f_fcode", keys=["74-013", "12-016"]),
+        params,
+    )
+    assert where == f"WHERE {expr} IN (SELECT unnest(?))"
+    assert params == [["74-013", "12-016"]]
+
+
 # ---------------------------------------------------------------------------
 # NestedFilter — produced by the web layer when expanding segment refs.
 # Compiles to a parenthesised boolean of the inner criteria; the outer
