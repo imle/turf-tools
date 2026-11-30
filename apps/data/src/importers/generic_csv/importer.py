@@ -39,11 +39,14 @@ class GenericCsvImporter:
 
     name = "generic_csv"
     LABEL = "Generic CSV"
+    # Headers that match these (via raw_column_name) are Person fields; anything
+    # else is offered as a custom field on upload.
+    PERSON_COLUMNS = tuple(GENERIC_LAYOUT.columns)
     SOURCES = (
         SourceSpec(
             key="file",
             label="People file",
-            description="CSV or parquet whose columns match the Person field names (see the downloadable example)",
+            description="CSV or parquet whose columns match the Person field names; extra columns become custom fields",
             example="file.csv",
         ),
     )
@@ -90,7 +93,9 @@ def _read_people_file(source: str, table_fqn: str, conn: duckdb.DuckDBPyConnecti
         raise SourceUnreadableError(f"{redact_source(source)!r} must be a .csv or .parquet people file.")
     check_source_exists(source)
     try:
-        load_tabular_to_table(source, fmt, table_fqn, conn, GENERIC_LAYOUT)
+        # Keep columns outside the Person layout so the import job can turn
+        # them into custom fields from the user's mapping.
+        load_tabular_to_table(source, fmt, table_fqn, conn, GENERIC_LAYOUT, keep_extras=True)
     except (duckdb.Error, OSError) as exc:
         raise SourceUnreadableError(
             f"Could not read the import source {redact_source(source)!r}. Check that it exists and is reachable."

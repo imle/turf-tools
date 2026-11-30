@@ -19,6 +19,7 @@ from hamilton import driver
 from pydantic import BaseModel
 
 from src import postgres
+from src.custom_fields import CustomColumnMapping, ingest_custom_columns  # noqa: TC001 — pydantic payload
 from src.dags import aggregate, assembly, boundaries, geocode, matching, osm, quickwit, tiger, topology
 from src.derived import compute_derived_metadata
 from src.duckdb import OPERATIONAL_PG_ALIAS, attach_operational_postgres, get_connection
@@ -38,6 +39,7 @@ from src.tables import (
     finalize_version,
     reclaim_dropped_files,
     retained_tables,
+    table_fqn,
 )
 
 if TYPE_CHECKING:
@@ -58,6 +60,8 @@ class ImportDatasetVersionPayload(BaseModel):
     filter: ImportFilter | None = None
     # The version this import builds on, for sources that keep or add on update.
     base_version_number: int | None = None
+    # Unmatched source columns → custom fields (generic CSV). Empty/omitted skips.
+    custom_columns: list[CustomColumnMapping] | None = None
 
 
 async def _mark_version_failed(dataset_version_id: str, error: str) -> None:
@@ -130,7 +134,7 @@ def _run(payload: ImportDatasetVersionPayload, job_id: str) -> dict[str, Any]:
     settings = get_settings()
     conn = get_connection(settings)
     try:
-        slug, version_number, importer_name = _resolve_version(conn, settings, payload.dataset_version_id)
+        slug, version_number, importer_name, dataset_id = _resolve_version(conn, settings, payload.dataset_version_id)
         log = JobLog(conn, job_id)
         schema = dataset_version_schema(slug, version_number)
         # A retried import reuses its version number, so the schema may still hold
@@ -248,6 +252,20 @@ def _run(payload: ImportDatasetVersionPayload, job_id: str) -> dict[str, Any]:
         geocoded_fqn = result["persons_geocoded"].fqn
         derived = compute_derived_metadata(conn, geocoded_fqn, manifest)
         progress.advance()
+        # Custom columns ride on persons_raw extras; ingest before finalize so a
+        # mapping/type error fails the version instead of leaving it Ready.
+        if payload.custom_columns:
+            labels = ingest_custom_columns(
+                conn,
+                dataset_id=dataset_id,
+                dataset_slug=slug,
+                upload_id=payload.dataset_version_id,
+                table=table_fqn(schema, "persons_raw"),
+                mappings=payload.custom_columns,
+                persons_table=persons_validated.fqn,
+            )
+            if labels:
+                log.write(f"Added custom fields: {', '.join(labels)}")
         finalize_version(
             conn,
             settings,
@@ -279,12 +297,12 @@ def _prune_intermediates(conn: duckdb.DuckDBPyConnection, schema: str, keep: fro
 
 def _resolve_version(
     conn: duckdb.DuckDBPyConnection, settings: Settings, dataset_version_id: str
-) -> tuple[str, int, str]:
-    """Look up the version's dataset slug, version number, and importer name."""
+) -> tuple[str, int, str, str]:
+    """Look up the version's dataset slug, version number, importer, and dataset id."""
     attach_operational_postgres(conn, settings)
     row = conn.execute(
         f"""
-        SELECT d.slug, v.version_number, d.importer
+        SELECT d.slug, v.version_number, d.importer, d.dataset_id::VARCHAR
         FROM {OPERATIONAL_PG_ALIAS}.app.dataset_versions v
         JOIN {OPERATIONAL_PG_ALIAS}.app.datasets d ON d.dataset_id = v.dataset_id
         WHERE v.dataset_version_id = ?
@@ -293,4 +311,4 @@ def _resolve_version(
     ).fetchone()
     if row is None:
         raise ValueError(f"dataset_version {dataset_version_id!r} not found")
-    return row[0], row[1], row[2]
+    return row[0], row[1], row[2], row[3]

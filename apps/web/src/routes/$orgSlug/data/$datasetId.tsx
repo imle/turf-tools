@@ -54,6 +54,13 @@ import { useRememberSelection } from "~/lib/last-selected";
 import { GRAY, GREEN, RED, YELLOW } from "~/lib/palette";
 import type { CustomFieldType } from "@turf-tools/db/schema";
 import {
+  customColumnsPayload,
+  FIELD_TYPE_HELP,
+  FIELD_TYPE_META,
+  FIELD_TYPE_OPTIONS,
+  type CustomColumnMapping,
+} from "~/lib/custom-fields";
+import {
   baseFieldsQuery,
   customFieldExamplesQuery,
   customFieldsQuery,
@@ -84,27 +91,6 @@ const BASE_KIND_LABELS: Record<string, string> = {
   address: "Address",
   phone: "Phone",
   email: "Email",
-};
-
-const FIELD_TYPE_META: Record<CustomFieldType, string> = {
-  enum: "Category",
-  enum_multi: "Multi Category",
-  number: "Number",
-  date: "Date",
-  text: "Text",
-  text_multi: "Code",
-};
-
-// Help line under the Append dialog's type picker.
-const FIELD_TYPE_HELP: Record<CustomFieldType, string> = {
-  enum: "Text from a small set of options (up to 100) that can be filtered by picking. Examples: Member; Lapsed; Prospect.",
-  enum_multi:
-    "Similar to Category but a person can have multiple values, comma-separated. Examples: Housing; Housing, Transit.",
-  number: "Continuous-valued numbers that can be filtered by range. Examples: 12; 83; 79.",
-  date: "Dates in YYYY-MM-DD format that can be filtered by range. Examples: 2026-03-14; 2026-01-10.",
-  text: "Free text that can be filtered by searching for any part of it. Examples: 'Prefers evening visits'; 'Needs recontact'.",
-  text_multi:
-    "Identifiers that can be filtered by matching to one or more typed values. Examples: 74-013; 12-016.",
 };
 
 // Types whose full option set lives on the registry row.
@@ -1052,6 +1038,7 @@ function UpdateDialog({
   const filterLabel = importFilterLabel(spec, importFilter);
   const [sources, setSources] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<Record<string, File | null>>({});
+  const [customColumns, setCustomColumns] = useState<CustomColumnMapping[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const [wasOpen, setWasOpen] = useState(open);
@@ -1060,6 +1047,7 @@ function UpdateDialog({
     if (open) {
       setSources({});
       setFiles({});
+      setCustomColumns([]);
       setError(null);
     }
   }
@@ -1067,7 +1055,11 @@ function UpdateDialog({
   const update = useMutation({
     mutationFn: async () => {
       const resolved = await resolveImportSources(orgSlug, spec!, sources, files);
-      return client.datasets.update({ datasetId, sources: resolved });
+      return client.datasets.update({
+        datasetId,
+        sources: resolved,
+        customColumns: customColumns.length ? customColumnsPayload(customColumns) : null,
+      });
     },
     onSuccess: () => {
       onUpdated();
@@ -1081,7 +1073,7 @@ function UpdateDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogTitle>{hasReadyVersion ? "Update dataset" : "Import dataset"}</DialogTitle>
         <DialogDescription>
           {hasReadyVersion ? (
@@ -1113,6 +1105,7 @@ function UpdateDialog({
               importer={spec}
               sources={sources}
               files={files}
+              customColumns={customColumns}
               onSourcesChange={(next) => {
                 setError(null);
                 setSources(next);
@@ -1121,6 +1114,8 @@ function UpdateDialog({
                 setError(null);
                 setFiles(next);
               }}
+              onCustomColumnsChange={setCustomColumns}
+              onInspectError={setError}
               disabled={pending}
               autoFocus
               base={base}
@@ -1215,11 +1210,6 @@ function ChoiceButtons<T extends string>({
     </div>
   );
 }
-
-const FIELD_TYPE_OPTIONS = (Object.keys(FIELD_TYPE_META) as CustomFieldType[]).map((t) => ({
-  value: t,
-  label: FIELD_TYPE_META[t],
-}));
 
 type AppendMode = "new" | "merge" | "replace";
 

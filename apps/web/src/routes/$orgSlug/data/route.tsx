@@ -21,6 +21,14 @@ import {
 import { Input } from "~/components/input";
 import { Rail, useShowArchived } from "~/components/rail";
 import {
+  customColumnsFromHeaders,
+  customColumnsPayload,
+  FIELD_TYPE_HELP,
+  FIELD_TYPE_OPTIONS,
+  inspectTabularColumns,
+  type CustomColumnMapping,
+} from "~/lib/custom-fields";
+import {
   findImporter,
   resolveImportSources,
   sourcesComplete,
@@ -34,6 +42,7 @@ import { useDialogMutation } from "~/lib/use-dialog-mutation";
 import { useFadeOnce } from "~/lib/use-fade-once";
 import { cn } from "~/lib/utils";
 import { client } from "~/rpc/client";
+import type { CustomFieldType } from "@turf-tools/db/schema";
 
 export const Route = createFileRoute("/$orgSlug/data")({
   loader: ({ context: { queryClient } }) =>
@@ -251,6 +260,7 @@ function CreateDatasetDialog({
   const [importerName, setImporterName] = useState<string | null>(null);
   const [sources, setSources] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<Record<string, File | null>>({});
+  const [customColumns, setCustomColumns] = useState<CustomColumnMapping[]>([]);
   // Optional fixed slice, like type: a field of the selected importer plus the
   // values to keep, as the file's own codes in comma-separated text, parsed on
   // submit.
@@ -267,6 +277,7 @@ function CreateDatasetDialog({
       setImporterName(null);
       setSources({});
       setFiles({});
+      setCustomColumns([]);
       setFilterColumn(null);
       setFilterText("");
       setError(null);
@@ -282,6 +293,7 @@ function CreateDatasetDialog({
       setImporterName(next);
       setSources({});
       setFiles({});
+      setCustomColumns([]);
       setFilterColumn(null);
       setFilterText("");
     },
@@ -308,6 +320,7 @@ function CreateDatasetDialog({
         importer: importerName!,
         sources: resolved,
         importFilter,
+        customColumns: customColumns.length ? customColumnsPayload(customColumns) : null,
       });
     },
     onSuccess: (res) => {
@@ -331,7 +344,7 @@ function CreateDatasetDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogTitle>Import dataset</DialogTitle>
         <DialogDescription>
           Import a source file as a new dataset. Dataset type is fixed after creation, as are any
@@ -400,6 +413,7 @@ function CreateDatasetDialog({
                 importer={importer}
                 sources={sources}
                 files={files}
+                customColumns={customColumns}
                 onSourcesChange={(next) => {
                   setError(null);
                   setSources(next);
@@ -408,6 +422,8 @@ function CreateDatasetDialog({
                   setError(null);
                   setFiles(next);
                 }}
+                onCustomColumnsChange={setCustomColumns}
+                onInspectError={setError}
                 disabled={pending}
               />
               {importer.filters.length > 0 ? (
@@ -468,14 +484,19 @@ function CreateDatasetDialog({
 // page's update, where the importer is fixed. Each source accepts either a
 // picked file (uploaded on submit) or a pasted http(s) link / data-server path.
 // `base` is the version an Update builds on (null on a first import), which
-// lets a source it keeps or adds to stay blank.
+// lets a source it keeps or adds to stay blank. When the importer declares
+// `personColumns`, a picked people file is inspected and unmatched columns
+// render as custom-field mappings (label + type), same shape as Append.
 export function SourceInputs({
   orgSlug,
   importer,
   sources,
   files,
+  customColumns = [],
   onSourcesChange,
   onFilesChange,
+  onCustomColumnsChange,
+  onInspectError,
   disabled,
   autoFocus,
   base = null,
@@ -484,60 +505,196 @@ export function SourceInputs({
   importer: ImporterSpec;
   sources: Record<string, string>;
   files: Record<string, File | null>;
+  customColumns?: CustomColumnMapping[];
   onSourcesChange: (sources: Record<string, string>) => void;
   onFilesChange: (files: Record<string, File | null>) => void;
+  onCustomColumnsChange?: (columns: CustomColumnMapping[]) => void;
+  onInspectError?: (message: string | null) => void;
   disabled: boolean;
   autoFocus?: boolean;
   base?: number | null;
 }) {
-  return importer.sources.map((source, i) => {
-    const file = files[source.key] ?? null;
-    const hint = updateHint(source, base);
-    return (
-      <div key={source.key} className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium">
-          {source.label}
-          {source.required && hint == null ? null : (
-            <span className="text-muted-foreground"> (optional)</span>
-          )}
-        </label>
-        <div className="flex flex-col gap-1.5">
-          <SourceFileButton
-            file={file}
-            disabled={disabled}
-            autoFocus={autoFocus && i === 0 && !file}
-            onPick={(next) => {
-              onFilesChange({ ...files, [source.key]: next });
-              if (next) onSourcesChange({ ...sources, [source.key]: "" });
-            }}
-          />
-          <Input
-            value={sources[source.key] ?? ""}
-            onChange={(e) => {
-              onSourcesChange({ ...sources, [source.key]: e.target.value });
-              if (file) onFilesChange({ ...files, [source.key]: null });
-            }}
-            placeholder="or paste an https:// link..."
-            disabled={disabled}
-          />
-        </div>
+  const personColumns = importer.personColumns ?? [];
+  const mapsCustom = personColumns.length > 0 && onCustomColumnsChange != null;
+  // Latest pick wins: a slower inspection of an earlier pick is dropped.
+  const pickRef = useRef(0);
+
+  const clearCustom = () => onCustomColumnsChange?.([]);
+
+  const inspectPeopleFile = (file: File | null) => {
+    if (!mapsCustom) return;
+    const pick = ++pickRef.current;
+    if (!file) {
+      clearCustom();
+      return;
+    }
+    inspectTabularColumns(orgSlug, file)
+      .then((headers) => {
+        if (pick !== pickRef.current) return;
+        onInspectError?.(null);
+        onCustomColumnsChange(customColumnsFromHeaders(headers, personColumns, customColumns));
+      })
+      .catch((err: Error) => {
+        if (pick !== pickRef.current) return;
+        clearCustom();
+        onInspectError?.(err.message);
+      });
+  };
+
+  return (
+    <>
+      {importer.sources.map((source, i) => {
+        const file = files[source.key] ?? null;
+        const hint = updateHint(source, base);
+        return (
+          <div key={source.key} className="flex flex-col gap-1.5">
+            <label className="text-sm font-medium">
+              {source.label}
+              {source.required && hint == null ? null : (
+                <span className="text-muted-foreground"> (optional)</span>
+              )}
+            </label>
+            <div className="flex flex-col gap-1.5">
+              <SourceFileButton
+                file={file}
+                disabled={disabled}
+                autoFocus={autoFocus && i === 0 && !file}
+                onPick={(next) => {
+                  onFilesChange({ ...files, [source.key]: next });
+                  if (next) onSourcesChange({ ...sources, [source.key]: "" });
+                  // Generic CSV has one people source; inspect that file for extras.
+                  if (mapsCustom) inspectPeopleFile(next);
+                }}
+              />
+              <Input
+                value={sources[source.key] ?? ""}
+                onChange={(e) => {
+                  onSourcesChange({ ...sources, [source.key]: e.target.value });
+                  if (file) {
+                    onFilesChange({ ...files, [source.key]: null });
+                    if (mapsCustom) clearCustom();
+                  }
+                }}
+                placeholder="or paste an https:// link..."
+                disabled={disabled}
+              />
+            </div>
+            <span className="text-sm text-muted-foreground italic">
+              {hint ? `${source.description}, ${hint}.` : source.description}
+              {source.example ? (
+                <>
+                  {" · "}
+                  <a
+                    href={`/api/web/${orgSlug}/importer-example?importer=${encodeURIComponent(importer.name)}&source=${encodeURIComponent(source.key)}`}
+                    className="text-foreground underline-offset-2 hover:underline not-italic"
+                  >
+                    Download example
+                  </a>
+                </>
+              ) : null}
+            </span>
+          </div>
+        );
+      })}
+      {mapsCustom && customColumns.length > 0 ? (
+        <CustomColumnsMapper
+          columns={customColumns}
+          onChange={onCustomColumnsChange}
+          disabled={disabled}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function CustomColumnsMapper({
+  columns,
+  onChange,
+  disabled,
+}: {
+  columns: CustomColumnMapping[];
+  onChange: (columns: CustomColumnMapping[]) => void;
+  disabled: boolean;
+}) {
+  const update = (index: number, patch: Partial<CustomColumnMapping>) => {
+    onChange(columns.map((c, i) => (i === index ? { ...c, ...patch } : c)));
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <label className="text-sm font-medium">Custom columns</label>
         <span className="text-sm text-muted-foreground italic">
-          {hint ? `${source.description}, ${hint}.` : source.description}
-          {source.example ? (
-            <>
-              {" · "}
-              <a
-                href={`/api/web/${orgSlug}/importer-example?importer=${encodeURIComponent(importer.name)}&source=${encodeURIComponent(source.key)}`}
-                className="text-foreground underline-offset-2 hover:underline not-italic"
-              >
-                Download example
-              </a>
-            </>
-          ) : null}
+          Columns that don&apos;t match Person fields become custom fields. Set a name and type for
+          each, like Append.
         </span>
       </div>
-    );
-  });
+      {columns.map((col, i) => (
+        <div
+          key={col.sourceColumn}
+          className="flex flex-col gap-2 rounded-md border border-border p-3"
+        >
+          <div className="flex flex-col gap-1.5">
+            <label className="text-sm text-muted-foreground">Source name</label>
+            <span className="w-fit max-w-full truncate rounded-md bg-muted px-2.5 py-1 text-sm">
+              {col.sourceHeader}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-sm text-muted-foreground">Field name</label>
+            <Input
+              value={col.label}
+              onChange={(e) => update(i, { label: e.target.value })}
+              placeholder={col.sourceHeader}
+              disabled={disabled}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-sm text-muted-foreground">Type</label>
+            <ChoiceButtons
+              options={FIELD_TYPE_OPTIONS}
+              value={col.fieldType}
+              onChange={(fieldType: CustomFieldType) => update(i, { fieldType })}
+              disabled={disabled}
+            />
+            <span className="text-sm text-muted-foreground italic">
+              {FIELD_TYPE_HELP[col.fieldType]}
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ChoiceButtons<T extends string>({
+  options,
+  value,
+  onChange,
+  disabled,
+}: {
+  options: ReadonlyArray<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {options.map((o) => (
+        <button
+          type="button"
+          key={o.value}
+          onClick={() => onChange(o.value)}
+          disabled={disabled}
+          className={cn(
+            "rounded-md border border-border px-2.5 py-1 text-sm disabled:cursor-not-allowed enabled:active:translate-y-px",
+            value === o.value ? "bg-foreground/10" : "bg-background enabled:hover:bg-muted",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function SourceFileButton({

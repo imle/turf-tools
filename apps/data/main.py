@@ -36,6 +36,7 @@ from src.custom_fields import (
     append_custom_fields,
     custom_fields_fqn,
     custom_fields_table_for,
+    list_upload_columns,
     load_upload_table,
     person_custom_fields,
     query_context,
@@ -366,6 +367,28 @@ async def custom_fields_inspect(request: Request):
         try:
             try:
                 columns = await asyncio.to_thread(load_upload_table, conn, tmp.name)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            conn.close()
+    return {"columns": columns}
+
+
+@app.post("/tabular-inspect")
+async def tabular_inspect(request: Request):
+    """List every column in a tabular upload (CSV head or parquet). Used by
+    the generic-CSV import form to offer unmatched columns as custom fields.
+    Unlike `/custom-fields/inspect`, any column count is fine."""
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty upload.")
+    with tempfile.NamedTemporaryFile(suffix=".upload") as tmp:
+        tmp.write(data)
+        tmp.flush()
+        conn = get_connection(settings)
+        try:
+            try:
+                columns = await asyncio.to_thread(list_upload_columns, conn, tmp.name)
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
