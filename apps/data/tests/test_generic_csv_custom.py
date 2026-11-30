@@ -41,6 +41,15 @@ def test_load_keeps_extra_columns(conn, tmp_path):
     assert "tags" not in validated_cols
 
 
+def test_load_sets_empty_voting_history(conn, tmp_path):
+    src = _people_csv(tmp_path, "note", "x")
+    GenericCsvImporter().load({"file": src}, SCHEMA, conn, _Progress())
+    people = table_fqn(SCHEMA, "persons_validated")
+    assert "voting_history" in conn.table(people).columns
+    rows = conn.sql(f"SELECT voting_history FROM {people}").fetchall()
+    assert rows == [([],)]
+
+
 def test_person_columns_on_spec():
     spec = importer_spec(GenericCsvImporter)
     assert set(spec.person_columns) == set(GENERIC_LAYOUT.columns)

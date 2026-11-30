@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 from src.dsl.elections import ELECTIONS_TABLE
 from src.duckdb import OPERATIONAL_PG_ALIAS, attach_operational_postgres, heal_stale_attach
-from src.importers.base import Manifest
+from src.importers.base import Manifest, manifest_code_key_groups
 from src.models import quote_ident
 from src.timing import timed
 
@@ -89,10 +89,11 @@ def drop_schema(conn: "duckdb.DuckDBPyConnection", schema: str) -> None:
 
 def retained_tables(manifest: Manifest, carried: frozenset[str] = frozenset()) -> frozenset[str]:
     """The tables a version keeps once imported: the queryable tables, one
-    boundary table per key group (zone perimeters and boundary tiles read them),
-    two small per-version records, the election registry and the geocoding
-    summary, and the raw tables the next Update carries forward (`carried`)."""
-    key_groups = {fd.key_group for section in manifest.fields for fd in section if fd.key_group is not None}
+    boundary table per Code key group (zone perimeters and boundary tiles read
+    them), two small per-version records, the election registry and the
+    geocoding summary, and the raw tables the next Update carries forward
+    (`carried`)."""
+    key_groups = {kg for kg, _column in manifest_code_key_groups(manifest)}
     return QUERYABLE_TABLES | key_groups | {ELECTIONS_TABLE, "geocoding_summary"} | carried
 
 

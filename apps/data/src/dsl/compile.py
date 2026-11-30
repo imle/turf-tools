@@ -49,6 +49,7 @@ from .criteria import (
     VotingHistoryCountFilter,
     VotingHistoryDetailFieldDef,
     VotingHistoryDetailFilter,
+    person_h_sql,
     wide_column,
 )
 from .elections import Election, group_bits, mask_column, selected_bits, word_masks
@@ -189,11 +190,24 @@ def column_expr_for(catalog: FieldCatalog, field_key: str) -> str:
 
 def boundary_key_expr_for(catalog: FieldCatalog, key_group: str) -> str:
     """SQL expression producing each person's boundary key for the given
-    keyGroup. Used as the GROUP BY target in per-key aggregation.
+    keyGroup. Used as the GROUP BY target in per-key aggregation and as
+    `boundary_from_blocks`'s key expression.
+
+    Manifest Codes are bare person columns. Custom Codes read the wide
+    companion via a scalar subquery correlated on `person_h_sql()`, so the
+    expression works over an unaliased `persons_geocoded` row.
     """
     field_key = catalog.key_groups.get(key_group)
     if field_key is None:
         raise CriteriaError(f"Unknown keyGroup: {key_group}")
+    def_ = catalog.fields.get(field_key)
+    if isinstance(def_, CustomFieldDef):
+        if def_.kind != "text_multi":
+            raise CriteriaError(f"Key group {key_group} is not a Code field")
+        if catalog.custom_table is None:
+            return "NULL"
+        col = wide_column(def_.key)
+        return f"(SELECT {col} FROM {catalog.custom_table} c WHERE c.person_h = {person_h_sql()})"
     return column_expr_for(catalog, field_key)
 
 

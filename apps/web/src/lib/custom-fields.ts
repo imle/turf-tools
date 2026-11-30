@@ -1,5 +1,11 @@
 import type { CustomFieldType } from "@turf-tools/db/schema";
 
+// Mirror of apps/data `wide_column` — custom Code zone key groups use this
+// as their `keyGroup` id (UUIDs aren't safe bare SQL identifiers).
+export function wideColumn(fieldId: string): string {
+  return `f_${fieldId.replace(/-/g, "")}`;
+}
+
 export const FIELD_TYPE_META: Record<CustomFieldType, string> = {
   enum: "Category",
   enum_multi: "Multi Category",
