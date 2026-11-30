@@ -156,6 +156,10 @@ class SourceSpec(_CamelModel):
     description: str
     required: bool = True
     on_update: OnUpdate = "replace"
+    # Filename under the importer's `sample_data/` that `GET
+    # /importers/{name}/sources/{key}/example` serves as a downloadable
+    # template. None when the source has no example.
+    example: str | None = None
     # The raw table the source fills, which a `keep` or `add` source carries
     # from version to version.
     table: str | None = Field(default=None, exclude=True)

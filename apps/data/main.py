@@ -56,7 +56,7 @@ from src.duckdb import (
 )
 from src.import_job import fail_interrupted_versions, import_dataset_version
 from src.import_uploads import MAX_IMPORT_UPLOAD_BYTES, ImportUploadError
-from src.importers.registry import importer_specs
+from src.importers.registry import importer_specs, source_example_path
 from src.job_runner import JobManager
 from src.publish_turfs import PublishTurfsRequest, publish_turfs
 from src.quickwit import build_person_query, persons_index_id
@@ -281,6 +281,15 @@ async def ducklake_status():
 @app.get("/importers")
 async def importers():
     return [spec.model_dump(by_alias=True) for spec in importer_specs()]
+
+
+@app.get("/importers/{importer_name}/sources/{source_key}/example")
+async def importer_source_example(importer_name: str, source_key: str):
+    """Downloadable template for a source that declares `example` on its spec."""
+    path = source_example_path(importer_name, source_key)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No example file for that source.")
+    return FileResponse(path, filename=path.name, media_type="text/csv")
 
 
 @app.get("/key-groups/{key_group}/geojson")

@@ -1109,6 +1109,7 @@ function UpdateDialog({
         >
           {spec ? (
             <SourceInputs
+              orgSlug={orgSlug}
               importer={spec}
               sources={sources}
               files={files}

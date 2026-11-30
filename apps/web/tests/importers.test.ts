@@ -27,8 +27,22 @@ const georgia: ImporterSpec = {
   label: "Georgia Voter File",
   filters: [],
   sources: [
-    { key: "file", label: "Voter file", description: "", required: true, onUpdate: "keep" },
-    { key: "history", label: "Voter history", description: "", required: false, onUpdate: "add" },
+    {
+      key: "file",
+      label: "Voter file",
+      description: "",
+      required: true,
+      onUpdate: "keep",
+      example: null,
+    },
+    {
+      key: "history",
+      label: "Voter history",
+      description: "",
+      required: false,
+      onUpdate: "add",
+      example: null,
+    },
   ],
 };
 const florida: ImporterSpec = {

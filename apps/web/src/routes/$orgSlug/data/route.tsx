@@ -396,6 +396,7 @@ function CreateDatasetDialog({
           {importer ? (
             <>
               <SourceInputs
+                orgSlug={orgSlug}
                 importer={importer}
                 sources={sources}
                 files={files}
@@ -469,6 +470,7 @@ function CreateDatasetDialog({
 // `base` is the version an Update builds on (null on a first import), which
 // lets a source it keeps or adds to stay blank.
 export function SourceInputs({
+  orgSlug,
   importer,
   sources,
   files,
@@ -478,6 +480,7 @@ export function SourceInputs({
   autoFocus,
   base = null,
 }: {
+  orgSlug: string;
   importer: ImporterSpec;
   sources: Record<string, string>;
   files: Record<string, File | null>;
@@ -520,6 +523,17 @@ export function SourceInputs({
         </div>
         <span className="text-sm text-muted-foreground italic">
           {hint ? `${source.description}, ${hint}.` : source.description}
+          {source.example ? (
+            <>
+              {" · "}
+              <a
+                href={`/api/web/${orgSlug}/importer-example?importer=${encodeURIComponent(importer.name)}&source=${encodeURIComponent(source.key)}`}
+                className="text-foreground underline-offset-2 hover:underline not-italic"
+              >
+                Download example
+              </a>
+            </>
+          ) : null}
         </span>
       </div>
     );
