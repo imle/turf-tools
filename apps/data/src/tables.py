@@ -90,11 +90,11 @@ def drop_schema(conn: "duckdb.DuckDBPyConnection", schema: str) -> None:
 def retained_tables(manifest: Manifest, carried: frozenset[str] = frozenset()) -> frozenset[str]:
     """The tables a version keeps once imported: the queryable tables, one
     boundary table per Code key group (zone perimeters and boundary tiles read
-    them), two small per-version records, the election registry and the
-    geocoding summary, and the raw tables the next Update carries forward
-    (`carried`)."""
+    them), two small per-version records, the election registry, the
+    geocoding summary and categorized failures, and the raw tables the next
+    Update carries forward (`carried`)."""
     key_groups = {kg for kg, _column in manifest_code_key_groups(manifest)}
-    return QUERYABLE_TABLES | key_groups | {ELECTIONS_TABLE, "geocoding_summary"} | carried
+    return QUERYABLE_TABLES | key_groups | {ELECTIONS_TABLE, "geocoding_summary", "geocode_failures"} | carried
 
 
 def drop_intermediates(conn: "duckdb.DuckDBPyConnection", schema: str, keep: frozenset[str]) -> list[str]:
