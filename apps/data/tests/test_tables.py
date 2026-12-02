@@ -89,6 +89,7 @@ def test_retained_tables_keeps_queryable_key_group_and_record_tables() -> None:
         "congressional_district",
         "elections",
         "geocoding_summary",
+        "geocode_failures",
     } <= keep
     assert "persons_raw" not in keep
     assert "persons_scored" not in keep
