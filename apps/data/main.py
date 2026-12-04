@@ -59,6 +59,7 @@ from src.import_job import fail_interrupted_versions, import_dataset_version
 from src.import_uploads import MAX_IMPORT_UPLOAD_BYTES, ImportUploadError
 from src.importers.registry import importer_specs, source_example_path
 from src.job_runner import JobManager
+from src.osm_clear import clear_osm_for_version, states_for_version
 from src.publish_turfs import PublishTurfsRequest, publish_turfs
 from src.quickwit import build_person_query, persons_index_id
 from src.quickwit import search as quickwit_search
@@ -479,6 +480,51 @@ async def custom_fields_append(
 # internal callers (tests, ad-hoc construction) use the Python field name.
 class _WireBaseModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
+
+
+class _OsmClearRequest(_WireBaseModel):
+    dataset_version_id: str = Field(validation_alias="datasetVersionId")
+
+
+class _OsmStatesRequest(_WireBaseModel):
+    dataset_version_id: str = Field(validation_alias="datasetVersionId")
+
+
+@app.post("/osm/states")
+async def osm_states_for_version(req: _OsmStatesRequest):
+    """State abbreviations a version's people cover — what `/osm/clear` would drop."""
+
+    def run() -> dict[str, Any]:
+        conn = get_connection(settings)
+        try:
+            attach_operational_postgres(conn, settings)
+            return {"states": states_for_version(conn, req.dataset_version_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            conn.close()
+
+    return await asyncio.to_thread(run)
+
+
+@app.post("/osm/clear")
+async def osm_clear(req: _OsmClearRequest):
+    """Drop OSM rows for every state on a dataset version so the next import
+    rebuilds them under the current `OSM_SNAPSHOT`. Shared geo catalog — other
+    datasets in those states rebuild too. Person tables and TIGER are untouched.
+    """
+
+    def run() -> dict[str, Any]:
+        conn = get_connection(settings)
+        try:
+            attach_operational_postgres(conn, settings)
+            return clear_osm_for_version(conn, req.dataset_version_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            conn.close()
+
+    return await asyncio.to_thread(run)
 
 
 class _CustomFieldClearRequest(_WireBaseModel):

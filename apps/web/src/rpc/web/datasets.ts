@@ -9,6 +9,7 @@ import {
   type ElectionEntry,
 } from "@turf-tools/db/schema";
 import { z } from "zod";
+import { DataServiceError, dataPostJson } from "~/lib/server/data-proxy";
 import { findImporter, updateBase } from "~/lib/importers";
 import type { Manifest } from "~/lib/manifest";
 import { webMut, webPub } from "../context";
@@ -620,4 +621,78 @@ export const elections = pub
       .where(eq(organizations.organizationId, context.organizationId))
       .limit(1);
     return { elections: rows[0]?.derivedMetadata?.elections ?? [] };
+  });
+
+export type OsmState = { state: string; stateFips: string };
+
+// Latest ready version the org can see for `datasetId`, or BAD_REQUEST.
+async function latestReadyVersionId(
+  // Same drizzle client the other dataset handlers use.
+  db: typeof import("@turf-tools/db").db,
+  organizationId: string,
+  datasetId: string,
+): Promise<string> {
+  const [v] = await db
+    .select({ versionId: datasetVersions.datasetVersionId })
+    .from(datasetVersions)
+    .innerJoin(datasetOrganizations, eq(datasetOrganizations.datasetId, datasetVersions.datasetId))
+    .where(
+      and(
+        eq(datasetVersions.datasetId, datasetId),
+        eq(datasetOrganizations.organizationId, organizationId),
+        eq(datasetVersions.status, "ready"),
+      ),
+    )
+    .orderBy(desc(datasetVersions.versionNumber))
+    .limit(1);
+  if (!v) throw new ORPCError("BAD_REQUEST", { message: "Import a ready version first." });
+  return v.versionId;
+}
+
+// States the latest ready version covers — shown in the Rebuild OSM confirm.
+export const osmStates = pub
+  .input(z.object({ datasetId: z.string().uuid() }))
+  .handler(async ({ context, input }): Promise<{ states: OsmState[] }> => {
+    const versionId = await latestReadyVersionId(
+      context.db,
+      context.organizationId,
+      input.datasetId,
+    );
+    try {
+      return await dataPostJson<{ states: OsmState[] }>("/osm/states", {
+        datasetVersionId: versionId,
+      });
+    } catch (e) {
+      if (e instanceof DataServiceError) {
+        throw new ORPCError(e.status === 400 ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR", {
+          message: e.detail,
+        });
+      }
+      throw e;
+    }
+  });
+
+// Drop shared OSM rows for this dataset's states so the next Update rebuilds
+// them under the deployed OSM_SNAPSHOT. Does not touch person or TIGER data.
+export const clearOsm = mut
+  .input(z.object({ datasetId: z.string().uuid() }))
+  .handler(async ({ context, input }) => {
+    const versionId = await latestReadyVersionId(
+      context.db,
+      context.organizationId,
+      input.datasetId,
+    );
+    try {
+      return await dataPostJson<{
+        datasetVersionId: string;
+        states: { state: string; stateFips: string; rowsRemoved: number }[];
+      }>("/osm/clear", { datasetVersionId: versionId });
+    } catch (e) {
+      if (e instanceof DataServiceError) {
+        throw new ORPCError(e.status === 400 ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR", {
+          message: e.detail,
+        });
+      }
+      throw e;
+    }
   });

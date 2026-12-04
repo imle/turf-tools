@@ -52,6 +52,8 @@ export const webRouter = {
     manifest: datasets.manifest,
     baseFields: datasets.baseFields,
     elections: datasets.elections,
+    osmStates: datasets.osmStates,
+    clearOsm: datasets.clearOsm,
   },
   importers: {
     list: importers.list,

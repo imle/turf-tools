@@ -196,6 +196,7 @@ function DatasetEditor({
 
   const [updateOpen, setUpdateOpen] = useState(false);
   const [appendOpen, setAppendOpen] = useState(false);
+  const [rebuildOsmOpen, setRebuildOsmOpen] = useState(false);
 
   const goToIndex = () => navigate({ to: "/$orgSlug/data", params: { orgSlug } });
 
@@ -297,6 +298,14 @@ function DatasetEditor({
           <Icon name="pencil" className="size-4" />
           Rename
         </Button>
+        <Button
+          variant="outline"
+          onClick={() => setRebuildOsmOpen(true)}
+          disabled={importing || readyVersionId == null}
+        >
+          <Icon name="map" className="size-4" />
+          Rebuild OSM
+        </Button>
         {/* Until an import has actually landed you're still importing, not
             updating — a failed or in-flight first attempt isn't a version. */}
         <Button onClick={() => setUpdateOpen(true)} disabled={importing}>
@@ -329,6 +338,13 @@ function DatasetEditor({
         versions={dataset.versions}
         hasReadyVersion={readyVersionId != null}
         onUpdated={() => void queryClient.invalidateQueries({ queryKey: ["datasets"] })}
+      />
+      <RebuildOsmDialog
+        open={rebuildOsmOpen}
+        onOpenChange={setRebuildOsmOpen}
+        datasetId={dataset.datasetId}
+        datasetName={dataset.name}
+        onCleared={() => setUpdateOpen(true)}
       />
       <AppendDialog
         open={appendOpen}
@@ -1146,8 +1162,99 @@ function FieldDialog({
 }
 
 // ---------------------------------------------------------------------------
-// Dialogs: update / append
+// Dialogs: rebuild OSM / update / append
 // ---------------------------------------------------------------------------
+
+function RebuildOsmDialog({
+  open,
+  onOpenChange,
+  datasetId,
+  datasetName,
+  onCleared,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  datasetId: string;
+  datasetName: string;
+  // After a successful clear, open Update so the operator can rebuild immediately.
+  onCleared: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const {
+    data,
+    isFetching,
+    isError,
+    error: loadError,
+  } = useQuery({
+    queryKey: ["datasets", "osm-states", datasetId],
+    queryFn: () => client.datasets.osmStates({ datasetId }),
+    enabled: open,
+  });
+  const states = data?.states ?? [];
+  const stateList = states.map((s) => s.state).join(", ");
+
+  const clear = useMutation({
+    mutationFn: () => client.datasets.clearOsm({ datasetId }),
+    onSuccess: (res) => {
+      const labels = res.states.map((s) => s.state).join(", ");
+      notify.success(
+        labels
+          ? `Cleared OSM for ${labels}. Update the dataset to rebuild.`
+          : "OSM already empty for this dataset's states.",
+      );
+      onOpenChange(false);
+      onCleared();
+    },
+    onError: (e) => setError(e.message),
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (clear.isPending && !next) return;
+        setError(null);
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent>
+        <DialogTitle>Rebuild OSM?</DialogTitle>
+        <DialogDescription>
+          Clears OpenStreetMap street data for{" "}
+          {isFetching ? (
+            "…"
+          ) : stateList ? (
+            <span className="font-medium text-foreground">{stateList}</span>
+          ) : (
+            "this dataset's states"
+          )}{" "}
+          across the whole deployment (shared with every dataset in those states). People and TIGER
+          stay. Then Update <span className="font-medium text-foreground">{datasetName}</span> to
+          download the current OSM snapshot and re-geocode.
+        </DialogDescription>
+        <DialogError error={error ?? (isError ? loadError.message : null)} />
+        <div className="flex justify-end gap-2">
+          <DialogClose
+            render={<Button variant="outline" type="button" disabled={clear.isPending} />}
+          >
+            Cancel
+          </DialogClose>
+          <Button
+            disabled={isFetching || isError || states.length === 0}
+            loading={clear.isPending}
+            onClick={() => {
+              setError(null);
+              clear.mutate();
+            }}
+          >
+            <Icon name="map" className="size-4" />
+            Clear OSM
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function UpdateDialog({
   open,
